@@ -25,7 +25,10 @@ class OpenLibraryClient
         private readonly int $retryTimes = 2,
         private readonly int $retrySleepMs = 200,
         private readonly string $userAgent = 't3-openlibrary-sync/1.0',
-        private readonly int $maxRetrySleepMs = 60_000,
+        // [ASUMSI] Batas tunggu retry HTTP dijaga <= 5 detik agar tidak memblokir worker
+        // melewati SyncBooksJob::$timeout (60s); jeda Retry-After yang lebih panjang
+        // didelegasikan ke queue melalui SyncBooksJob::release($delay).
+        private readonly int $maxRetrySleepMs = 5_000,
     ) {}
 
     /**
@@ -146,7 +149,20 @@ class OpenLibraryClient
         if ($exception instanceof RequestException) {
             $status = $exception->response->status();
 
-            return $status === 429 || $status >= 500;
+            if ($status === 429) {
+                $retryAfterSeconds = self::parseRetryAfterSeconds($exception->response, 3600);
+                $maxHttpSleepSeconds = (int) floor($this->maxRetrySleepMs / 1000);
+
+                // Bila Retry-After melebihi batas tunggu HTTP, gagal cepat agar ditangani
+                // oleh backoff/release pada level queue tanpa memblokir proses worker.
+                if ($retryAfterSeconds !== null && $retryAfterSeconds > $maxHttpSleepSeconds) {
+                    return false;
+                }
+
+                return true;
+            }
+
+            return $status >= 500;
         }
 
         return false;

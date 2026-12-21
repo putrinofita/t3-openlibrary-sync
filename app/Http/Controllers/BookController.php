@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreBookRequest;
 use App\Http\Requests\UpdateBookRequest;
 use App\Models\Book;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -36,7 +37,13 @@ class BookController extends Controller
      */
     public function store(StoreBookRequest $request): JsonResponse
     {
-        $book = Book::create($request->validated());
+        try {
+            $book = Book::create($request->validated());
+        } catch (UniqueConstraintViolationException) {
+            return response()->json([
+                'message' => 'Nilai external_id sudah digunakan.',
+            ], Response::HTTP_CONFLICT);
+        }
 
         return response()->json($book, Response::HTTP_CREATED);
     }
@@ -54,7 +61,13 @@ class BookController extends Controller
      */
     public function update(UpdateBookRequest $request, Book $book): JsonResponse
     {
-        $book->update($request->validated());
+        try {
+            $book->update($request->validated());
+        } catch (UniqueConstraintViolationException) {
+            return response()->json([
+                'message' => 'Nilai external_id sudah digunakan.',
+            ], Response::HTTP_CONFLICT);
+        }
 
         return response()->json($book);
     }

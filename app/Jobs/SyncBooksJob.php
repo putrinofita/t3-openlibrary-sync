@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Services\OpenLibrary\OpenLibraryClient;
 use App\Services\OpenLibrary\OpenLibrarySyncService;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\ConnectionException;
@@ -18,8 +19,9 @@ use Illuminate\Http\Client\RequestException;
  *
  * [ASUMSI] Kebijakan retry job: maksimal 3 percobaan dengan backoff eksponensial [10, 30, 60] detik.
  * Untuk HTTP 429, job memprioritaskan header `Retry-After` (jika tersedia) lalu fallback ke `backoff()`.
+ * `ShouldBeUnique` mencegah penumpukan job identik yang dapat memicu HTTP 429 dan race condition.
  */
-class SyncBooksJob implements ShouldQueue
+class SyncBooksJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
@@ -34,6 +36,11 @@ class SyncBooksJob implements ShouldQueue
     public int $timeout = 60;
 
     /**
+     * Durasi lock keunikan job (detik) untuk mencegah dispatch duplikat simultan.
+     */
+    public int $uniqueFor = 120;
+
+    /**
      * @param  list<string>|null  $fields
      */
     public function __construct(
@@ -42,6 +49,14 @@ class SyncBooksJob implements ShouldQueue
         public readonly ?int $page = null,
         public readonly ?array $fields = null,
     ) {}
+
+    /**
+     * Kunci keunikan job berdasarkan kata kunci pencarian (case-insensitive).
+     */
+    public function uniqueId(): string
+    {
+        return 'openlibrary-sync:'.md5(mb_strtolower(trim($this->query)));
+    }
 
     /**
      * Jadwal jeda retry (dalam detik) untuk tiap percobaan gagal.

@@ -7,6 +7,7 @@ use App\Models\Book;
 use App\Models\SyncLog;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
@@ -130,6 +131,7 @@ class OpenLibrarySyncService
         return DB::transaction(function () use ($items): array {
             $existingBooks = Book::query()
                 ->whereIn('external_id', array_keys($items))
+                ->lockForUpdate()
                 ->get()
                 ->keyBy('external_id');
 
@@ -140,21 +142,26 @@ class OpenLibrarySyncService
                 $existing = $existingBooks->get($externalId);
 
                 if ($existing === null) {
-                    Book::create($dto->toArray());
-                    $inserted++;
+                    try {
+                        // Savepoint terpisah agar benturan insert konkuren (unique external_id)
+                        // tidak membatalkan seluruh transaksi batch.
+                        DB::transaction(fn () => Book::create($dto->toArray()));
+                        $inserted++;
+                    } catch (UniqueConstraintViolationException) {
+                        $concurrent = Book::query()
+                            ->where('external_id', $externalId)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($concurrent !== null && $this->applyUpdateIfNewer($concurrent, $dto)) {
+                            $updated++;
+                        }
+                    }
 
                     continue;
                 }
 
-                // Aturan last-write-wins: lewati jika data masuk lebih lama dari data tersimpan.
-                if ($existing->synced_at !== null && $dto->syncedAt->lessThan($existing->synced_at->utc())) {
-                    continue;
-                }
-
-                $existing->fill($dto->toArray());
-
-                if ($existing->isDirty()) {
-                    $existing->save();
+                if ($this->applyUpdateIfNewer($existing, $dto)) {
                     $updated++;
                 }
             }
@@ -163,22 +170,46 @@ class OpenLibrarySyncService
         });
     }
 
+    /**
+     * Terapkan pembaruan sesuai aturan last-write-wins berbasis `synced_at`.
+     */
+    private function applyUpdateIfNewer(Book $existing, OpenLibraryBookData $dto): bool
+    {
+        if ($existing->synced_at !== null && $dto->syncedAt->lessThan($existing->synced_at->utc())) {
+            return false;
+        }
+
+        $existing->fill($dto->toArray());
+
+        if (! $existing->isDirty()) {
+            return false;
+        }
+
+        $existing->save();
+
+        return true;
+    }
+
+    /**
+     * Sanitasi pesan error sebelum disimpan ke `sync_logs.error_message` (terekspos via API)
+     * agar tidak membocorkan SQL mentah, path file, body respons upstream, atau detail internal.
+     */
     private function formatErrorMessage(Throwable $e): string
     {
         if ($e instanceof ConnectionException) {
-            return trim("Timeout atau gagal terhubung ke Open Library: {$e->getMessage()}");
+            return 'Timeout atau gagal terhubung ke Open Library.';
         }
 
         if ($e instanceof RequestException) {
             $status = $e->response->status();
 
             if ($status === 429) {
-                return trim("Open Library rate limit (HTTP 429): {$e->getMessage()}");
+                return 'Open Library rate limit (HTTP 429).';
             }
 
-            return trim("Open Library mengembalikan HTTP {$status}: {$e->getMessage()}");
+            return "Open Library mengembalikan HTTP {$status}.";
         }
 
-        return trim($e->getMessage()) ?: $e::class;
+        return 'Kesalahan internal saat memproses sinkronisasi.';
     }
 }
