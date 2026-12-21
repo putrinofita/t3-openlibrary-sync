@@ -1,0 +1,700 @@
+{
+  "info": {
+    "_postman_id": "t3-openlibrary-sync-collection",
+    "name": "T3 OpenLibrary Sync API",
+    "description": "Koleksi Postman untuk seluruh rute RESTful Laravel T3 OpenLibrary Sync:\n- CRUD /api/books\n- Trigger sinkronisasi POST /api/sync\n- Read-only /api/sync-logs\n\nCatatan: Konflik synced_at (last-write-wins), duplikasi external_id dalam batch sync, HTTP 429 (Retry-After), dan timeout (ConnectionException) berjalan di OpenLibraryClient / OpenLibrarySyncService / SyncBooksJob. Lihat docs/POSTMAN_GUIDE.md untuk langkah simulasi lokalnya.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    },
+    {
+      "key": "book_id",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "sync_log_id",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "external_id",
+      "value": "/works/OL999999W",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Books CRUD (Normal)",
+      "item": [
+        {
+          "name": "Create Book (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Response contains created book fields', function () {",
+                  "    pm.expect(json).to.have.property('id');",
+                  "    pm.expect(json.external_id).to.eql(pm.collectionVariables.get('external_id'));",
+                  "    pm.expect(json.title).to.eql('Laravel Up & Running');",
+                  "    pm.expect(json.first_publish_year).to.eql(2016);",
+                  "});",
+                  "if (json.id) {",
+                  "    pm.collectionVariables.set('book_id', String(json.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"external_id\": \"{{external_id}}\",\n  \"title\": \"Laravel Up & Running\",\n  \"author_name\": \"Matt Stauffer\",\n  \"first_publish_year\": 2016,\n  \"synced_at\": \"2026-12-21T10:00:00Z\"\n}"
+            },
+            "url": "{{base_url}}/api/books"
+          }
+        },
+        {
+          "name": "List Books (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Response is paginated JSON', function () {",
+                  "    pm.expect(json).to.have.property('data');",
+                  "    pm.expect(json.data).to.be.an('array');",
+                  "    pm.expect(json).to.have.property('current_page');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/books?per_page=15&page=1"
+          }
+        },
+        {
+          "name": "Show Book (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Returns requested book', function () {",
+                  "    pm.expect(String(json.id)).to.eql(pm.collectionVariables.get('book_id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/books/{{book_id}}"
+          }
+        },
+        {
+          "name": "Patch Book - Partial Update Same external_id (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Title updated without unique conflict on self', function () {",
+                  "    pm.expect(json.title).to.eql('Laravel Up & Running (Revised)');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"external_id\": \"{{external_id}}\",\n  \"title\": \"Laravel Up & Running (Revised)\"\n}"
+            },
+            "url": "{{base_url}}/api/books/{{book_id}}"
+          }
+        },
+        {
+          "name": "Put Book - Full Update (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Fields updated via PUT', function () {",
+                  "    pm.expect(json.title).to.eql('Laravel Up & Running (3rd Edition)');",
+                  "    pm.expect(json.first_publish_year).to.eql(2023);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"external_id\": \"{{external_id}}\",\n  \"title\": \"Laravel Up & Running (3rd Edition)\",\n  \"author_name\": \"Matt Stauffer\",\n  \"first_publish_year\": 2023,\n  \"synced_at\": \"2026-12-21T12:00:00Z\"\n}"
+            },
+            "url": "{{base_url}}/api/books/{{book_id}}"
+          }
+        },
+        {
+          "name": "Show Missing Book (404 No Stack Trace)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404 Not Found', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('No stack trace or internal keys leaked', function () {",
+                  "    pm.expect(json).to.have.property('message');",
+                  "    pm.expect(json).to.not.have.property('trace');",
+                  "    pm.expect(json).to.not.have.property('file');",
+                  "    pm.expect(json).to.not.have.property('line');",
+                  "    pm.expect(json).to.not.have.property('exception');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/books/999999"
+          }
+        },
+        {
+          "name": "Delete Book (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204 No Content', function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/books/{{book_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Books - Duplicate external_id & Validation",
+      "item": [
+        {
+          "name": "Seed Book for Duplicate Check (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (json.id) {",
+                  "    pm.collectionVariables.set('book_id', String(json.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"external_id\": \"/works/OL_DUP_TEST\",\n  \"title\": \"Original Book\",\n  \"author_name\": \"Author One\",\n  \"first_publish_year\": 2020,\n  \"synced_at\": \"2026-12-21T10:00:00Z\"\n}"
+            },
+            "url": "{{base_url}}/api/books"
+          }
+        },
+        {
+          "name": "Duplicate external_id Rejected (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Content', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Contains validation error for external_id and no trace', function () {",
+                  "    pm.expect(json).to.have.property('errors');",
+                  "    pm.expect(json.errors).to.have.property('external_id');",
+                  "    pm.expect(json).to.not.have.property('trace');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"external_id\": \"/works/OL_DUP_TEST\",\n  \"title\": \"Duplicate Book Attempt\"\n}"
+            },
+            "url": "{{base_url}}/api/books"
+          }
+        },
+        {
+          "name": "Invalid Year Overflow (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Content', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Contains validation error for first_publish_year', function () {",
+                  "    pm.expect(json.errors).to.have.property('first_publish_year');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"external_id\": \"/works/OL_YEAR_INVALID\",\n  \"title\": \"Invalid Year Book\",\n  \"first_publish_year\": 70000\n}"
+            },
+            "url": "{{base_url}}/api/books"
+          }
+        },
+        {
+          "name": "Cleanup Duplicate Test Book (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204 No Content', function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/books/{{book_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Sync Trigger",
+      "item": [
+        {
+          "name": "Trigger Sync - Default Query (202)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Queued with default query laravel', function () {",
+                  "    pm.expect(json.status).to.eql('queued');",
+                  "    pm.expect(json.query).to.eql('laravel');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{base_url}}/api/sync"
+          }
+        },
+        {
+          "name": "Trigger Sync - Custom Query php (202)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Queued with trimmed query php', function () {",
+                  "    pm.expect(json.status).to.eql('queued');",
+                  "    pm.expect(json.query).to.eql('php');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"q\": \"  php  \"\n}"
+            },
+            "url": "{{base_url}}/api/sync"
+          }
+        },
+        {
+          "name": "Trigger Sync - Invalid q Type (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Content', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Validation error on q and no trace', function () {",
+                  "    pm.expect(json.errors).to.have.property('q');",
+                  "    pm.expect(json).to.not.have.property('trace');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"q\": [\"invalid\"]\n}"
+            },
+            "url": "{{base_url}}/api/sync"
+          }
+        },
+        {
+          "name": "Trigger Sync - q Exceeds 100 Chars (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Content', function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Validation error on q', function () {",
+                  "    pm.expect(json.errors).to.have.property('q');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"q\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n}"
+            },
+            "url": "{{base_url}}/api/sync"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Sync Logs (Read-Only)",
+      "item": [
+        {
+          "name": "List Sync Logs (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Response is paginated sync_logs', function () {",
+                  "    pm.expect(json).to.have.property('data');",
+                  "    pm.expect(json.data).to.be.an('array');",
+                  "});",
+                  "if (json.data.length > 0 && json.data[0].id) {",
+                  "    pm.collectionVariables.set('sync_log_id', String(json.data[0].id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/sync-logs?per_page=15&page=1"
+          }
+        },
+        {
+          "name": "Show Sync Log Detail (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Contains sync_log fields', function () {",
+                  "    pm.expect(json).to.have.property('started_at');",
+                  "    pm.expect(json).to.have.property('finished_at');",
+                  "    pm.expect(json).to.have.property('total_fetched');",
+                  "    pm.expect(json).to.have.property('total_inserted');",
+                  "    pm.expect(json).to.have.property('total_updated');",
+                  "    pm.expect(json).to.have.property('error_message');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/sync-logs/{{sync_log_id}}"
+          }
+        },
+        {
+          "name": "Show Missing Sync Log (404 No Stack Trace)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404 Not Found', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('No stack trace leaked', function () {",
+                  "    pm.expect(json).to.have.property('message');",
+                  "    pm.expect(json).to.not.have.property('trace');",
+                  "    pm.expect(json).to.not.have.property('file');",
+                  "    pm.expect(json).to.not.have.property('line');",
+                  "    pm.expect(json).to.not.have.property('exception');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/sync-logs/999999"
+          }
+        },
+        {
+          "name": "POST Sync Logs Not Allowed (405 No Stack Trace)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 405 Method Not Allowed', function () {",
+                  "    pm.response.to.have.status(405);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('No stack trace leaked', function () {",
+                  "    pm.expect(json).to.have.property('message');",
+                  "    pm.expect(json).to.not.have.property('trace');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/sync-logs"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Verify After Local Simulation (LWW, 429, Timeout)",
+      "description": "Jalankan skrip simulasi lokal di docs/POSTMAN_GUIDE.md terlebih dahulu (karena POST /api/sync tidak menerima parameter injeksi error/timestamp), lalu gunakan request di folder ini untuk memeriksa hasil di database melalui API.",
+      "item": [
+        {
+          "name": "Verify Books After LWW Simulation (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Returns array of books', function () {",
+                  "    pm.expect(json.data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/books?per_page=10"
+          }
+        },
+        {
+          "name": "Verify Latest Sync Logs After 429 / Timeout (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Sync logs readable without internal trace', function () {",
+                  "    pm.expect(json.data).to.be.an('array');",
+                  "    pm.expect(json).to.not.have.property('trace');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/sync-logs?per_page=5"
+          }
+        }
+      ]
+    }
+  ]
+}
