@@ -9,11 +9,12 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 
 /**
- * [ASUMSI] Mengembalikan respons JSON RESTful (API) karena proyek ini adalah backend sinkronisasi
- * Open Library dan `bootstrap/app.php` sudah mengonfigurasi rendering exception JSON untuk `api/*`.
- * Atribut model dikembalikan langsung tanpa ApiResource/JsonResource tambahan (di luar scope minimum).
+- [ASUMSI] Mengembalikan respons JSON RESTful (API) karena proyek ini adalah backend sinkronisasi
+- Open Library dan `bootstrap/app.php` sudah mengonfigurasi rendering exception JSON untuk `api/*`.
+- Atribut model dikembalikan langsung tanpa ApiResource/JsonResource tambahan (di luar scope minimum).
  */
 class BookController extends Controller
 {
@@ -61,8 +62,22 @@ class BookController extends Controller
      */
     public function update(UpdateBookRequest $request, Book $book): JsonResponse
     {
+        $validated = $request->validated();
+
+        if (
+            array_key_exists('synced_at', $validated) &&
+            $validated['synced_at'] !== null &&
+            $book->synced_at !== null &&
+            Carbon::parse($validated['synced_at'])->lt(Carbon::parse($book->synced_at))
+        ) {
+            return response()->json([
+                'message' => 'Pembaruan diabaikan karena synced_at lebih lama dari data tersimpan (Last-Write-Wins).',
+                'data' => $book,
+            ], Response::HTTP_CONFLICT);
+        }
+
         try {
-            $book->update($request->validated());
+            $book->update($validated);
         } catch (UniqueConstraintViolationException) {
             return response()->json([
                 'message' => 'Nilai external_id sudah digunakan.',
